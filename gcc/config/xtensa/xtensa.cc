@@ -5330,6 +5330,10 @@ xtensa_invalid_within_doloop (const rtx_insn *insn)
   return NULL;
 }
 
+/* Longest loop body (estimated bytes) given a LOOP instruction under
+   FDPIC: its end offset reaches 256 bytes; the rest is margin.  */
+#define XTENSA_FDPIC_MAX_LOOP_BYTES 224
+
 /* Optimize LOOP.  */
 
 static bool
@@ -5393,6 +5397,34 @@ hwloop_optimize (hwloop_info loop)
 	fprintf (dump_file, ";; loop %d start_label not before loop_end\n",
 		 loop->loop_no);
       return false;
+    }
+
+  /* FDPIC: a body too long for the LOOP instruction's 8-bit end offset
+     makes the assembler relax it into a sequence that loads the loop end
+     as an absolute address, which nothing relocates in FDPIC code.  Keep
+     such loops as ordinary branches.  The estimate is conservative: at
+     least 3 bytes per instruction (narrow ones are 2) and 6 per jump (a
+     branch out of its range is relaxed into a branch and a jump).  */
+  if (TARGET_FDPIC)
+    {
+      int length = 0;
+
+      for (insn = NEXT_INSN (loop->start_label);
+	   insn && insn != loop->loop_end;
+	   insn = NEXT_INSN (insn))
+	if (NONDEBUG_INSN_P (insn)
+	    && GET_CODE (PATTERN (insn)) != USE
+	    && GET_CODE (PATTERN (insn)) != CLOBBER)
+	  length += JUMP_P (insn) ? MAX (get_attr_length (insn), 6)
+				  : MAX (get_attr_length (insn), 3);
+
+      if (length > XTENSA_FDPIC_MAX_LOOP_BYTES)
+	{
+	  if (dump_file)
+	    fprintf (dump_file, ";; loop %d is too long for FDPIC (%d bytes)\n",
+		     loop->loop_no, length);
+	  return false;
+	}
     }
 
   /* Get the loop iteration register.  */
